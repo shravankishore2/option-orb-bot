@@ -24,6 +24,7 @@ pre-registered clean test, baselines and confidence intervals.
 **Results:** [`docs/RESULTS.md`](docs/RESULTS.md) ·
 **How the model decides:** [`docs/MODEL.md`](docs/MODEL.md) ·
 **Pre-registration:** [`docs/PREREGISTRATION.md`](docs/PREREGISTRATION.md) ·
+**Old bugs:** [`docs/OLD_BUGS.md`](docs/OLD_BUGS.md) ·
 **Live bot edge cases:** [`docs/LIVE_EDGE_CASES.md`](docs/LIVE_EDGE_CASES.md) ·
 **Study guide:** [`PROJECT_GUIDE.md`](PROJECT_GUIDE.md)
 
@@ -87,9 +88,11 @@ All P&L is per trade, **gross of costs** (realistic round-trip costs are
 2. **Lookahead, found six times.** Candle closes used at candle *start*,
    features including the entry bar, end-of-day breadth, a "top 1%" quantile
    taken over the whole test period, labels that could leak into inputs, and an
-   ATR that included the day's own range. Fixing the first two alone cut the
-   headline from +0.303% to +0.109% per trade. Each fix has a test that tampers
-   with future candles and checks nothing changes.
+   ATR that included the day's own range. The worst one, using a candle
+   that was still running at entry, had lifted the first model's test AUC from
+   0.66 to 0.92 and its top 30% of picks from +0.108% to +0.268% per trade
+   ([rerun](docs/LOOKAHEAD_CHECK.md)). The core tests change every price after a
+   signal and check that nothing moves.
 3. **The pre-registered model (v1) failed.** The config was frozen and hashed
    before the 2022–23 data was downloaded. On that clean test v1 made
    **−0.027% per trade** over 676 trades (95% CI −0.082% to +0.032%; random
@@ -133,15 +136,15 @@ not config:
   holdings, funds, kill switch — raises `OrderPathBlocked` before a request is
   built. The HTTP session re-checks every URL to `api.dhan.co`, so a direct
   call is refused too.
-- `tests/test_signals_only.py` fails if any trading endpoint is reachable or
-  appears anywhere in the code; CI runs it on every push.
+- Test 14 in `tests/test_core.py` fails if any trading endpoint is reachable or
+  appears in the bot's or the website's code; CI runs it on every push.
 
 ## Guest view and Dhan's terms
 
 The live demo link opens `/guest?k=<key>`: the live scanner, tracker, scorecard
 and performance tabs, read-only. It shows no prices at all — every price is
 replaced by a % move (entry → now, stop distance, best and worst, range width),
-in the pages and in their JSON; a test fails if a raw price or a rupee sign
+in the pages and in their JSON; test 15 fails if a raw price or a rupee sign
 appears anywhere in the guest view. Guests get no session and can't reach any
 other page; requests are rate-limited, and every guest response is `noindex`
 (`robots.txt` disallows the whole site). The key lives only on the server and
@@ -221,7 +224,7 @@ Dhan credentials:
 ./start.sh                    # live bot + dashboard (http://127.0.0.1:5050); Ctrl+C stops both
 ./start.sh --dry-run          # same, but nothing is sent to Telegram
 python main.py --session      # one trading session, closing snapshot at 15:40, then exit
-python -m pytest              # ~160 tests
+python -m pytest              # the 15 core tests
 python run_pipeline.py        # rebuild every research result (~2 h first time, mostly downloads)
 ```
 
@@ -250,15 +253,14 @@ at 3/s (`rate_per_sec`) and stays silent around each minute boundary
 /            the live bot, dashboard and research pipeline (flat: modules import each other and the VM units call them)
 deploy/      systemd units, Caddy site, logrotate
 docs/        results, pre-registrations and protocols, model docs, figures, screenshots
-models/      orbital_model.* (v2: champion and frozen baseline), variants/v2.1.*
+models/      orbital_model.* (v2, the frozen baseline), variants/ (v2.1 and v3a, tracked but never sent)
 templates/   static/   the dashboard
-tests/       the test suite (CI runs it on every push)
-research/    finished experiments, one folder each with a README; run from the repo root
+tests/       test_core.py: the 15 tests that matter most (CI runs them on every push)
+research/    finished experiments, one folder each, listed in research/README.md; run from the repo root
 ```
 
 Git-ignored and regenerable: `data/` (market data, research outputs, the live logs in `data/live/`),
-`models/walkforward/`, `logs/`, `config.ini`. Older superseded code is in git history (removed from the
-tree on 2026-10-07; see `CLEANUP_PLAN.md`).
+`models/walkforward/`, `logs/`, `config.ini`. Older superseded code is in git history.
 
 ## Repository map
 
@@ -286,7 +288,7 @@ tree on 2026-10-07; see `CLEANUP_PLAN.md`).
 | | `webapp.py`, `auth.py`, `guest.py`, `charts.py`, `templates/`, `static/` | Dashboard, its login and the read-only guest view |
 | **v1 research** | `train_classifier.py` | The September 2026 classifier exploration on `data/research/v1/` (also imported by `model_report.py`) |
 | **Finished experiments** | `research/` | One folder per experiment (threshold sweep, exit grace, late entries, v1 exploration, v3 pointer), each with a one-line README; results in `docs/` |
-| **Tests** | `tests/` | Rules, no-lookahead, live/backtest parity, exits, stats, plumbing, signals-only guard, real-data regression |
+| **Tests** | `tests/test_core.py` | 15 tests: entry rules, no lookahead, exits, live = backtest, no orders, login. Past bugs: `docs/OLD_BUGS.md` |
 | **Deploy** | `deploy/`, `config.example.ini` | systemd units, Caddy site, logrotate; config template |
 
 ## What makes the evaluation trustworthy
@@ -299,7 +301,7 @@ tree on 2026-10-07; see `CLEANUP_PLAN.md`).
 | Overfitting the test | Config frozen and hashed **before** the clean periods were downloaded (`docs/PREREGISTRATION.md`) |
 | Lucky split | Walk-forward: a fresh model every month, trained only on the past |
 | Luck vs skill | Four baselines, day-block bootstrap CIs, permutation test vs random picks, deflated Sharpe ratio |
-| Label leakage | Forward labels share a file with features; the trainer whitelists inputs; a test enforces it |
+| Label leakage | Forward labels share a file with features; the trainer whitelists inputs; test 06 enforces it |
 
 ## Limitations
 

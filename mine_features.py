@@ -40,6 +40,10 @@ def load_nifty(start, end):
     if history_cache._covers(cached, start, end):
         return dhan.regular_session(cached)
 
+    if history_cache.offline():        # never call Dhan here, and never carry on with blank NIFTY inputs
+        raise RuntimeError(f"ORBITAL_OFFLINE=1, but {path} doesn't cover {start} to {end}. "
+                           "Fetch it first: python run_pipeline.py --only intraday")
+
     frames = [] if cached is None else [cached]
     window = start
     while window <= end:

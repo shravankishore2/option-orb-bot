@@ -10,8 +10,9 @@ Point-in-time rule: every feature uses only candles that had CLOSED by the
 signal's entry time. A candle stamped T covers T..T+5min, so at entry time T
 only candles stamped strictly before T are known.
 
-`legacy=True` reproduces the 4-Sep-2026 implementation exactly (used only by the
-regression test). It had two defects, fixed when legacy=False:
+`legacy=True` reproduces the 4-Sep-2026 implementation exactly. Two things need it, so keep it:
+research/lookahead_check/lookahead_check.py and `mine_features.py --legacy`. No core test covers it.
+It had two defects, fixed when legacy=False:
   1. ATR used a rolling window that INCLUDED the signal day's own high/low —
      not known until the close (lookahead). Now shifted by one session.
   2. hit_Nr labels counted a candle that touched both the target and the stop

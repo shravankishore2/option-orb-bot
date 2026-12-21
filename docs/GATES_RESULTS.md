@@ -1,6 +1,6 @@
 # Alert gates: results
 
-Protocol: `docs/GATES_PROTOCOL.md`, SHA-256 `d8add8414e176c91e083a16cb478d1751ad908be49a82d8d0c415cd93acacbe9`. Reproduce with `research/gates/` (its README).
+Protocol: `docs/GATES_PROTOCOL.md`, SHA-256 `d8add8414e176c91e083a16cb478d1751ad908be49a82d8d0c415cd93acacbe9`. Reproduce with `research/gates/` (see the top of `gates_research.py`).
 
 Alerts: 105,447; minus 4,475 on days with mismatched price scales, minus 3,792 from 15:00 on. **History 93,086** (2021-06-01 to 2026-09-22, 1,307 sessions), **recent 4,094** (2026-09-23 to 2026-12-17, 53 sessions).
 

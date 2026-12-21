@@ -15,7 +15,7 @@ The exit rule is named and versioned (CURRENT_RULE, "exit_v1"): every published
 number and the live bot use it. A trailing-stop grace period (exit_v2_grace5 /
 exit_v2_grace10) was tested and tracked live side by side, then retired on
 2026-10-07 without being adopted (docs/EXIT_GRACE.md); its code is in git history
-(commit 890d966), not here.
+(commit b367f0d), not here.
 """
 
 import strategy_config as C

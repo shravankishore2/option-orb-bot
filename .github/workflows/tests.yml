@@ -21,7 +21,7 @@ jobs:
           python-version: "3.13"
           cache: pip
       - run: pip install -r requirements.txt
-      # includes tests/test_signals_only.py: fails if any order endpoint is reachable
+      # tests/test_core.py; test 14 fails if any order endpoint is reachable
       - run: python -m pytest -q
         env:
           TZ: Asia/Kolkata

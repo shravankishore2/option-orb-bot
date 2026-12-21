@@ -51,5 +51,8 @@ docs/*.html
 # --- private notes (the repo is public) --------------------------------------
 docs/INTERVIEW_PREP.md
 
+# the removed tests, brought back for a moment (docs/OLD_BUGS.md)
+old_tests/
+
 # private task list (kept out of the public repo)
 TASKS.md

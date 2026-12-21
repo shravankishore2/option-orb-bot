@@ -76,9 +76,9 @@ VARIANTS_DIR = MODELS / "variants"
 V2_THRESHOLD_VARIANT = 0.54          # docs/THRESHOLD_PROTOCOL.md, step 6
 LATE_CUT = "v2-late-cut"             # docs/LATE_CUT_PROTOCOL.md
 LATE_CUTOFF = dt.time(15, 0)         # fixed by that protocol; never re-tuned
-LATE_CUT_START = "2026-10-08"        # first session after the protocol commit (1f25674)
+LATE_CUT_START = "2026-10-08"        # first session after the protocol commit (84d96bd)
 V3A = "v3a"                          # docs/V3A_PROTOCOL.md
-V3A_START = "2026-10-09"             # first session after the protocol commit (4af13a9)
+V3A_START = "2026-10-09"             # first session after the protocol commit (bf5cd53)
 V3A_SHA256 = "3e6724041b55a530ef1711a36f4de13a160213b8f8402e14e478e7397dffdf63"   # frozen; in the protocol
 # every variant a session is expected to log (integrity.py checks the rows against this list;
 # a variant that fails to load is skipped by shadow_variants() but still expected here)

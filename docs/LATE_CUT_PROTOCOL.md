@@ -73,12 +73,12 @@ pre-registered and hashed, so it would need a new registration and the owner's a
 
 Added after the protocol was committed; the text above is unchanged.
 
-- **What failed:** the late-cut tracking deployed on 7 Oct at 19:47 (commit 40df42b) gave
+- **What failed:** the late-cut tracking deployed on 7 Oct at 19:47 (commit 17b37e1) gave
   `v2-late-cut` a threshold of None. At the start of the 8 Oct session, `main.py`'s start-up
   message formatted that None as a number, raised, and the exception handler dropped **every**
   shadow variant for the session. The 8 Oct session (142 live signals) logged **no rows** for
   v2.1, v2 @ 0.54 or v2-late-cut. The champion's decisions and logs were unaffected. Fixed in
-  0b057c1 (variant loading moved to `main.load_variants()`, which can't drop them), deployed on
+  8251589 (variant loading moved to `main.load_variants()`, which can't drop them), deployed on
   8 Oct at 15:51, in effect from 9 Oct.
 - **Validation of a backfill:** the variant decisions of the logged 7 Oct session were recomputed
   from the logged inputs with the live engine's own code (`shadow_backfill.py --variants-only`),

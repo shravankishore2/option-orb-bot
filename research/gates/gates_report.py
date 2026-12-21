@@ -124,7 +124,7 @@ def report():
     works = [x["test"] for x in ver if x["works"]]
     L = ["# Alert gates: results", "",
          f"Protocol: `docs/GATES_PROTOCOL.md`, SHA-256 `{hashlib.sha256(PROTOCOL.read_bytes()).hexdigest()}`. "
-         "Reproduce with `research/gates/` (its README).", "",
+         "Reproduce with `research/gates/` (see the top of `gates_research.py`).", "",
          f"Alerts: {n0:,}; minus {n0 - n1:,} on days with mismatched price scales, minus {n1 - len(t):,} from 15:00 on. "
          f"**History {len(h):,}** ({h.date.min()} to {h.date.max()}, {h.date.nunique():,} sessions), "
          f"**recent {len(r):,}** ({r.date.min()} to {r.date.max()}, {r.date.nunique()} sessions).", "",

@@ -14,8 +14,8 @@ them apart from live ones.
 Variants only (a session whose signals were logged but whose shadow-variant rows weren't):
 recompute every variant's decision for that day's LOGGED live signals from their logged inputs
 (x_* columns), with the live engine's own variant code. Writes only to --out, never to the shadow
-log. --compare diffs the result with the variant rows already logged for that day (the validation
-rule in CLAUDE.md: a missed session is backfilled only if a replay of a logged session matches its
+log. --compare diffs the result with the variant rows already logged for that day (the standing
+rule: a missed session is backfilled only if a replay of a logged session matches its
 live rows exactly).
 
     python shadow_backfill.py 2026-10-07 2026-10-07 --variants-only --out /tmp/v.csv --compare

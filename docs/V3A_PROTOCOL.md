@@ -82,7 +82,7 @@ after the estimator was exposed for saving.
 | **Threshold (frozen)** | **0.6264** (exactly 0.6264342665672302); 2.00% of calibration scores are at or above it |
 | `models/variants/v3a.pkl` SHA-256 | `3e6724041b55a530ef1711a36f4de13a160213b8f8402e14e478e7397dffdf63` |
 | `models/variants/v3a.json` SHA-256 | `5988fd770f4c8ecf9b3b567654db641482236218d13483171748ff335009fd73` |
-| This protocol as committed (4af13a9), SHA-256, recorded in the JSON | `6420f68def2fe42eeceba9c58022ee8e4b044a8c677bea40f90ab6606067bac9` |
+| This protocol as committed (bf5cd53), SHA-256, recorded in the JSON | `6420f68def2fe42eeceba9c58022ee8e4b044a8c677bea40f90ab6606067bac9` |
 
 ## Deviations
 

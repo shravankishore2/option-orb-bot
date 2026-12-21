@@ -93,11 +93,11 @@ the batch backtest.
 | `notifier.py` | Telegram (IST dates, plain text, env-var credentials) and the sent log |
 | `webapp.py` · `charts.py` · `templates/dashboard.html` | Dashboard (server-rendered SVG charts) |
 | `train_classifier.py` · `research/v1_exploration/` | The 4-Sep exploration, on `data/research/v1/` |
-| `tests/` | 56 tests |
+| `tests/test_core.py` | The 15 tests that matter most |
 | `research/` | Finished experiments (threshold sweep, exit grace, late entries, v1 exploration), one folder each |
 
 Docs: `docs/RESULTS.md`, `docs/MODEL.md`, `docs/PREREGISTRATION.md`,
-`docs/LIVE_EDGE_CASES.md`, `README.md`.
+`docs/OLD_BUGS.md`, `docs/LIVE_EDGE_CASES.md`, `README.md`.
 
 ---
 
@@ -167,8 +167,10 @@ economically worthless. Switched to evaluating P&L, not AUC.
 ### Phase 4 — Features and exits (4 Sep)
 
 Every exit rule gave +0.03–0.07% gross → the entry has little edge. Mined 28
-features. Caught two lookahead bugs in my own feature code (+0.303% → honest
-+0.109%).
+features. Caught two lookahead bugs in my own feature code: the running candle and
+end-of-day breadth. With both back in, test AUC reads 0.92 instead of 0.66 and the
+top 30% of picks +0.268% instead of +0.108%, nearly all of it from the running
+candle (`docs/LOOKAHEAD_CHECK.md`).
 
 ### Phase 5 — Live realism (4 Sep)
 
@@ -182,13 +184,13 @@ The review found **the live bot never used the model** — it sent every signal.
 Rebuilt it on `live_engine.py`, which runs the same `replay_day()`,
 `features.py` and model as the backtest, on completed candles only.
 
-Twenty live bugs fixed (full table in `docs/LIVE_EDGE_CASES.md`). The ones to
+Twenty live bugs fixed (full table in `docs/OLD_BUGS.md`). The ones to
 remember:
 
 - **Partial opening range**: bot started 09:30, range ends 09:35 → wrong range all day.
 - **Train/serve skew**: ATR and previous-day levels looked up by the day's own
   daily row, which never exists live → NaN live, real in training. Fixed with
-  one date-based lookup; a test compares both views.
+  one date-based lookup; test 10 compares both views.
 - **Dhan date quirks**, found only by running against the real API: the intraday
   endpoint omits the **newest** session unless `toDate` is past it (the bot would
   have seen zero candles and shut down as a "holiday"), and the **daily bar is
@@ -267,7 +269,7 @@ rebuilt point-in-time list (83% overlap).
 | 2 | Features | `time <= entry` included the entry-bar candle | `time < entry` |
 | 3 | Breadth | End-of-day closes | Per-stamp, last completed |
 | 4 | Evaluation | Quantile over whole test period | Absolute threshold from calibration |
-| 5 | Labels | Forward labels could become inputs | Whitelist + test |
+| 5 | Labels | Forward labels could become inputs | Whitelist + test 06 |
 | 6 | ATR | 14-day window included today's high/low | Sessions strictly before the day |
 
 Plus the non-lookahead biases: survivorship (§7), train/serve skew, ETFs in the
@@ -357,7 +359,7 @@ data — each as a new pre-registration.
 ## 10. How to run it
 
 ```bash
-python -m pytest                       # 56 tests
+python -m pytest                       # the 15 core tests
 python run_pipeline.py                 # everything (~2 h first time)
 python run_pipeline.py --from report   # just the numbers
 python paper_trade.py --start 2026-09-05 --end 2026-09-22
