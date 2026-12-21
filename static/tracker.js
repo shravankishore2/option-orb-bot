@@ -19,7 +19,7 @@
   function row(r) {
     const closed = r.status !== "open";
     const skip = r.decision === "SKIP";
-    return `<tr class="${closed ? "row-closed" : ""}${skip ? " row-paper" : ""}">
+    return `<tr class="${closed ? "row-closed" : ""}${skip ? " row-paper" : ""}" data-id="${esc(r.id)}">
       <td class="symbol ${r.direction === "BUY" ? "buy" : "sell"}-symbol">${esc(r.symbol)}</td>
       <td>${esc(r.time)}</td>
       <td>${r.direction === "BUY" ? "▲ BUY" : "▼ SELL"}</td>
@@ -84,6 +84,24 @@
     render();
   }));
 
+  // New data: draw it, then point at what is different (motion.js). Switching tabs just draws.
+  function update(next) {
+    next.today = next.today || snap.today;
+    const old = new Map((snap.rows || []).map((r) => [r.id, r.status]));
+    const figures = () => Array.from($("trk-stats").querySelectorAll("strong"));
+    const before = figures().map((s) => s.textContent);
+    snap = next;
+    render();
+    figures().forEach((s, i) => Motion.roll(s, before[i]));
+    const rows = new Map((snap.rows || []).map((r) => [r.id, r]));
+    $("trk-body").querySelectorAll("tr").forEach((tr) => {
+      const r = rows.get(tr.dataset.id);
+      if (!old.has(r.id)) tr.querySelectorAll("td").forEach((td) => Motion.flash(td, r.go ? "go" : "info", r.go ? 3200 : 1600));
+      else if (old.get(r.id) !== r.status) Motion.flash(tr.querySelector(".trk-status").parentNode, Motion.STATUS_TONE[r.status], 2400);
+    });
+    Motion.header(snap.header);
+  }
+
   function setConn(state) {
     const pill = $("trk-conn");
     pill.className = "conn-pill " + state;
@@ -94,10 +112,7 @@
     const es = new EventSource("/api/tracker/stream");
     es.onopen = () => setConn("live");
     es.addEventListener("tracker", (e) => {
-      const next = JSON.parse(e.data);
-      next.today = next.today || snap.today;
-      snap = next;
-      render();
+      update(JSON.parse(e.data));
     });
     es.onerror = async () => {
       setConn("reconnecting");
@@ -119,9 +134,7 @@
     const r = await fetch("/guest/api/tracker?" + new URLSearchParams({ k: new URLSearchParams(location.search).get("k") || "" }))
       .catch(() => null);
     if (!r || !r.ok) { setConn("reconnecting"); return; }
-    const next = await r.json();
-    next.today = next.today || snap.today;
-    snap = next; setConn("live"); render();
+    setConn("live"); update(await r.json());
   }
 
   render();

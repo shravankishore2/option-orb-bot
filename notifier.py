@@ -257,7 +257,13 @@ def send_telegram_message(message):
     try:
         response = requests.post(url, data=payload, timeout=15)
     except requests.exceptions.RequestException:
-        response = requests.post(url, data=payload, timeout=15)
+        try:
+            response = requests.post(url, data=payload, timeout=15)
+        except requests.exceptions.RequestException as e:
+            # The error text contains the URL, and the URL contains the bot token; callers
+            # print it to the logs. `from None` keeps the original out of tracebacks too.
+            raise requests.exceptions.ConnectionError(
+                str(e).replace(bot_token, "<token>")) from None
 
     if response.status_code != 200:
         print("❌ Telegram API error:")

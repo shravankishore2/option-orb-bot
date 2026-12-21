@@ -1,12 +1,15 @@
 """Tracker and scorecard pages, and the live push stream (Server-Sent Events)."""
 
+import datetime as dt
 import functools
 import json
+import os
 import re
 
 import pytest
 
 import auth
+import registry
 import shadow
 import webapp
 
@@ -322,3 +325,46 @@ def test_scorecard_shows_the_champion_and_the_shadow_variants(open_client, files
     assert "v2@0.54 @ 0.540: 6 trades, 3 days, after 0.05% +0.300%" in line and "Conditions met: 4;" in line
     assert "1 not yet; 2 not met; 3 not met; 5 not yet" in line
     assert "2026-10-16 · live since 2026-10-08" in open_client.get("/scorecard").get_data(as_text=True)
+
+
+def _touch(path, when):
+    path.write_text(path.read_text() if path.exists() else "")
+    os.utime(path, (when.timestamp(), when.timestamp()))
+
+
+def test_a_quiet_spell_is_not_reported_as_a_dead_bot(files, monkeypatch):
+    """The decision log only grows when a signal fires; tracker.json is rewritten every cycle."""
+    now = dt.datetime(2026, 10, 1, 13, 1, tzinfo=webapp.IST)
+    monkeypatch.setattr(webapp, "now_ist", lambda: now)
+    monkeypatch.setattr(webapp, "market_status", lambda _now: ("Market open", "open"))
+    monkeypatch.setattr(webapp, "DECISIONS_FILE", str(files / "dec.csv"))
+    _touch(files / "dec.csv", now - dt.timedelta(minutes=40))
+    _touch(files / "tracker.json", now - dt.timedelta(minutes=1))
+    head = webapp.header_info()
+    assert head["heartbeat"] == "13:00" and head["heartbeat_stale"] is False
+    _touch(files / "tracker.json", now - dt.timedelta(minutes=20))      # really stopped
+    assert webapp.header_info()["heartbeat_stale"] is True
+
+
+def test_refreshes_carry_the_top_bar(open_client, files, monkeypatch):
+    _live_files(files, monkeypatch)
+    page = open_client.get("/live").get_data(as_text=True)
+    part = open_client.get("/live?fragment=1").get_data(as_text=True)
+    assert 'id="live-header"' in part and 'id="live-header"' not in page
+    assert set(open_client.get("/api/tracker").get_json()["header"]) == set(webapp.header_info())
+
+
+def test_the_site_describes_the_deciding_model_not_always_v2(open_client, files, monkeypatch):
+    monkeypatch.setattr(registry, "REGISTRY", files)
+    monkeypatch.setattr(registry, "CHAMPION_FILE", files / "champion.json")
+    v2 = open_client.get("/live").get_data(as_text=True)
+    assert "GO THRESHOLD</span><strong>0.644<" in v2 and "Model: v2 · 28 inputs" in v2
+    (files / "champion.json").write_text(json.dumps({"version": "r2026-12", "file": "r2026-12.pkl"}))
+    (files / "r2026-12.json").write_text(json.dumps(
+        {"threshold": 0.6482, "trained_through": "2026-11-30", "features": ["f"] * 28}))
+    live = open_client.get("/live").get_data(as_text=True)
+    assert "GO THRESHOLD</span><strong>0.648<" in live
+    assert "Model: r2026-12 · 28 inputs · trained to 2026-11-30" in live
+    assert "XGBoost r2026-12 (v2&#39;s design" in open_client.get("/about").get_data(as_text=True)
+    perf = open_client.get("/performance?period=development").get_data(as_text=True)
+    assert "Model v2 · profit" in perf and "(live)" not in perf

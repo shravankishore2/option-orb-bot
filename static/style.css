@@ -15,6 +15,10 @@
     --amber: #f6b93b;
     --blue: #5cc8ff;
     --shadow: 0 20px 60px rgba(0, 0, 0, 0.35);
+    --ease: cubic-bezier(0.2, 0.8, 0.2, 1);      /* one curve everywhere; motion.js uses the same */
+    --quick: 120ms;                              /* hover, press */
+    --base: 220ms;                               /* open, close, move */
+    color-scheme: dark;                          /* native scrollbars, date pickers and lists match */
 }
 
 * {
@@ -23,6 +27,7 @@
 
 html {
     background: var(--bg);
+    scrollbar-gutter: stable;                    /* short and long tabs keep the same width */
 }
 
 body {
@@ -200,8 +205,9 @@ a {
 /* TABS */
 
 .tabs {
+    position: relative;
     display: flex;
-    align-items: center;
+    align-items: stretch;
     gap: 18px;
     border-top: 1px solid var(--border-soft);
     border-bottom: 1px solid var(--border-soft);
@@ -211,13 +217,18 @@ a {
 }
 
 .tabs a {
-    padding: 18px 4px 15px;
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 18px 4px;
     color: var(--muted-2);
     font-size: 13px;
+    line-height: 20px;
     letter-spacing: 0.8px;
-    border-bottom: 3px solid transparent;
     min-width: 150px;
-    text-align: center;
+    white-space: nowrap;
+    transition: color var(--quick) var(--ease);
 }
 
 .tabs a:hover {
@@ -226,7 +237,16 @@ a {
 
 .tabs a.active {
     color: var(--green);
-    border-bottom-color: var(--green);
+}
+
+.tabs a.active::after {
+    content: "";
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 3px;
+    background: var(--green);
 }
 
 
@@ -264,7 +284,8 @@ a {
     background: var(--panel-2);
     color: var(--text);
     font-size: 13px;
-    transition: 0.15s ease;
+    transition: color var(--quick) var(--ease), background-color var(--quick) var(--ease),
+        border-color var(--quick) var(--ease), scale var(--quick) var(--ease);
 }
 
 .time-btn:hover {
@@ -666,6 +687,7 @@ tbody tr:hover {
 
     .tabs {
         overflow-x: auto;
+        scrollbar-width: none;
         margin: 0 -14px;
         padding: 0 14px;
     }
@@ -902,12 +924,15 @@ em.few, em.pos, em.neg { font-style: normal; }
 .chip-group { display: inline-flex; flex-wrap: wrap; gap: 6px; }
 .chip { font: inherit; font-size: 13px; min-height: 32px; padding: 5px 12px; border-radius: 16px; cursor: pointer;
         border: 1px solid var(--border); background: var(--panel); color: var(--muted-2);
-        transition: background-color 150ms ease, color 150ms ease, border-color 150ms ease; }
+        transition: background-color var(--quick) var(--ease), color var(--quick) var(--ease),
+                    border-color var(--quick) var(--ease), scale var(--quick) var(--ease); }
 .chip:hover { border-color: var(--muted); color: var(--text); }
 .chip[aria-pressed="true"] { background: rgba(92, 200, 255, 0.14); border-color: var(--blue); color: var(--text); }
 .chip-count { margin: 0 0 0 auto; color: var(--muted-2); font-size: 12px; }
-.chip:focus-visible, .sort:focus-visible, .expand:focus-visible, .time-btn:focus-visible {
+.chip:focus-visible, .sort:focus-visible, .expand:focus-visible, .time-btn:focus-visible,
+.clear-link:focus-visible, .filters-form :is(input, select, button):focus-visible {
     outline: 2px solid var(--blue); outline-offset: 2px; }
+.tabs a:focus-visible { outline: 2px solid var(--blue); outline-offset: -4px; }
 
 .sig-table { width: 100%; table-layout: fixed; border-collapse: separate; border-spacing: 0;
              border: 1px solid var(--border); border-radius: 8px; background: var(--panel);
@@ -987,18 +1012,17 @@ th[aria-sort="descending"] .sort i::after { content: "↓"; opacity: 1; }
 .c-more { text-align: right; }
 .expand { width: 32px; height: 32px; display: inline-grid; place-items: center; border-radius: 6px; cursor: pointer;
           background: transparent; border: 1px solid var(--border); color: var(--muted-2);
-          transition: transform 150ms ease, color 150ms ease, border-color 150ms ease; }
+          transition: transform var(--base) var(--ease), color var(--quick) var(--ease),
+                      border-color var(--quick) var(--ease), scale var(--quick) var(--ease); }
 .expand:hover { color: var(--text); border-color: var(--muted); }
 .expand[aria-expanded="true"] { transform: rotate(180deg); color: var(--text); }
-.sig-detail td { background: var(--panel-2); padding: 12px 16px 14px; }
-.detail-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px 18px; margin: 0; }
+.sig-table .sig-detail td { background: var(--panel-2); padding: 0; }
+.detail-clip { overflow: hidden; }                          /* the part motion.js folds open and shut */
+.detail-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px 18px; margin: 0;
+               padding: 12px 16px 14px; }
 .detail-grid dt { font-size: 11px; color: var(--muted-2); text-transform: uppercase; letter-spacing: 0.05em;
                   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
 .detail-grid dd { margin: 3px 0 0; font-size: 14px; }
-
-@media (prefers-reduced-motion: reduce) {
-    .chip, .expand { transition: none; }
-}
 
 @media (max-width: 1100px) {
     .detail-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
@@ -1085,3 +1109,48 @@ th[aria-sort="descending"] .sort i::after { content: "↓"; opacity: 1; }
 .cond-met { color: var(--green); font-weight: 600; }
 .cond-not-met { color: var(--red); }
 .cond-not-yet { color: var(--muted); }
+
+/* ================================================================ MOTION
+   Movement here answers "what just changed?" and then stops. The live-data parts are in
+   static/motion.js; this is the rest. */
+
+/* the figures line up across a row of cards even when one label wraps */
+@supports (grid-template-rows: subgrid) {
+    .stats-row .stat-card { display: grid; grid-row: span 3; grid-template-rows: subgrid; row-gap: 0; align-content: start; }
+}
+
+/* a changed digit rolls inside its own cell (motion.js) */
+.roll, .roll > i { font-style: normal; }
+.roll { display: inline-grid; overflow: clip; }
+.roll > i { grid-area: 1 / 1; }
+
+/* pressing anything answers at once */
+:is(.chip, .time-btn, .expand, .logout-btn, .clear-link, .filters-form button, .ticker-dd > summary):active { scale: 0.96; }
+.logout-btn, .clear-link, .filters-form button, .ticker-dd > summary {
+    transition: color var(--quick) var(--ease), border-color var(--quick) var(--ease),
+                filter var(--quick) var(--ease), scale var(--quick) var(--ease); }
+.filters-form button:hover { filter: brightness(1.08); }
+.ticker-dd > summary:hover { border-color: var(--muted); }
+tbody tr td { transition: background-color var(--quick) var(--ease); }
+
+/* the ticker list unfolds from its button */
+.ticker-dd[open] > .dd-panel { transform-origin: 40px 0; animation: dd-open 160ms var(--ease); }
+@keyframes dd-open { from { opacity: 0; transform: translateY(-6px) scale(0.98); } }
+
+/* changing tabs: the page cross-fades and the green line slides to the new tab.
+   Browsers without view transitions just load the page as before. */
+@view-transition { navigation: auto; }
+::view-transition-old(root), ::view-transition-new(root) { animation-duration: 160ms; }
+.tabs a.active::after { view-transition-name: tab-line; }
+::view-transition-group(tab-line) { animation-duration: 260ms; animation-timing-function: var(--ease); }
+
+@media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { transition: none !important; animation: none !important; }
+    @view-transition { navigation: none; }
+}
+
+/* phones: charts keep readable labels and scroll sideways instead of shrinking */
+@media (max-width: 767px) {
+    .chart-wrap { overflow-x: auto; }
+    .chart { min-width: 720px; }
+}

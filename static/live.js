@@ -1,6 +1,6 @@
 // Live signals table: filter chips, sortable columns (GO always pinned on top),
 // expandable detail rows, and a self-refresh every 30 s that swaps in the new strip
-// and table (/live?fragment=1) and re-applies all of the above.
+// and table (/live?fragment=1), re-applies all of the above and shows what changed (motion.js).
 (function () {
   "use strict";
   const REFRESH_MS = 30000;
@@ -96,14 +96,14 @@
     if (q && q.value !== view.q) q.value = view.q;
   }
 
-  function applyOpen() {
+  function applyOpen(clicked) {                        // `clicked`: the one row the user just toggled
     groups().forEach((tb) => {
-      const btn = tb.querySelector("button.expand");
       const detail = tb.querySelector("tr.sig-detail");
       const open = view.open.includes(tb.dataset.id);
-      btn.setAttribute("aria-expanded", String(open));
-      detail.hidden = !open;
+      tb.querySelector("button.expand").setAttribute("aria-expanded", String(open));
       tb.classList.toggle("expanded", open);
+      if (tb === clicked) Motion.fold(detail, detail.querySelector(".detail-clip"), open);
+      else if (!clicked) detail.hidden = !open;
     });
   }
 
@@ -119,7 +119,7 @@
       } else {
         view[chip.dataset.filter] = v;
       }
-      save(); applyFilters();
+      save(); Motion.flow(groups, applyFilters);
       return;
     }
     const dd = document.getElementById("ticker-dd");
@@ -133,13 +133,14 @@
       else if (view.sort === k) view.desc = true;
       else { view.sort = k; view.desc = k !== "time" && k !== "status"; }          // numbers: high first
       save(); applySort(); applyFilters();
+      Motion.settle(groups());
       return;
     }
     const exp = e.target.closest("button.expand");
     if (exp) {
-      const id = exp.closest("tbody.sig").dataset.id;
+      const tb = exp.closest("tbody.sig"), id = tb.dataset.id;
       view.open = view.open.includes(id) ? view.open.filter((x) => x !== id) : view.open.concat(id);
-      save(); applyOpen();
+      save(); applyOpen(tb);
     }
   });
 
@@ -147,7 +148,7 @@
     const box = e.target.closest('input[data-filter="ticker"]');
     if (!box) return;
     view.tickers = box.checked ? view.tickers.concat(box.value) : view.tickers.filter((x) => x !== box.value);
-    save(); applyFilters();
+    save(); Motion.flow(groups, applyFilters);
   });
   document.addEventListener("input", (e) => {
     if (e.target.id === "sig-search") { view.q = e.target.value.trim().toLowerCase(); save(); applyFilters(); }
@@ -161,6 +162,67 @@
     if (e.key === "Escape" && dd && dd.open) { view.tickersOpen = false; save(); syncTickers(); dd.querySelector("summary").focus(); }
   });
 
+  // ---- refresh: swap in only the blocks the server changed, then point at the difference
+  const BLOCKS = ["live-tickers", "live-strip", "live-table"];
+  const served = {};                                   // each block's HTML as last sent
+  BLOCKS.forEach((id) => { served[id] = document.getElementById(id).outerHTML; });
+
+  function swapStrip(fresh) {
+    const figures = () => Array.from(document.querySelectorAll("#live-strip .stat-card strong"));
+    const before = figures().map((s) => s.textContent);
+    document.getElementById("live-strip").replaceWith(fresh);
+    figures().forEach((s, i) => Motion.roll(s, before[i]));
+  }
+
+  function swapTickers(fresh) {
+    const old = document.getElementById("live-tickers"), dd = document.getElementById("ticker-dd");
+    if (!dd || !dd.open) { old.replaceWith(fresh); return; }
+    // someone is using the list: change its rows only, so the search box keeps its focus
+    const list = dd.querySelector(".dd-list"), top = list.scrollTop;
+    list.replaceChildren(...fresh.querySelector(".dd-list").children);
+    dd.querySelector(".dd-count").textContent = fresh.querySelector(".dd-count").textContent;
+    list.scrollTop = top;
+  }
+
+  const bars = (tb) => [tb.querySelector(".r-neg"), tb.querySelector(".r-pos")];
+
+  function swapTable(fresh) {
+    const old = document.getElementById("live-table");
+    const before = new Map(groups().map((tb) => [tb.dataset.id,
+      { status: tb.dataset.status, bars: bars(tb).map((b) => (b ? b.style.width : "")) }]));
+    // keep the keyboard focus, and the row being read, where they are
+    const on = document.activeElement, focusId = on && on.closest("tbody.sig") ? on.closest("tbody.sig").dataset.id : null;
+    const focusSort = on && on.matches("button.sort") ? on.dataset.key : null;
+    const reading = old.getBoundingClientRect().top < 0
+      ? groups().find((tb) => !tb.hidden && tb.getBoundingClientRect().top >= 40) : null;
+    const readingAt = reading ? reading.getBoundingClientRect().top : 0;
+
+    Motion.flow(groups, () => {
+      old.replaceWith(fresh);
+      applyAll();
+      const again = reading && groups().find((tb) => tb.dataset.id === reading.dataset.id);
+      if (again) window.scrollBy(0, again.getBoundingClientRect().top - readingAt);
+    });
+    const back = focusSort ? document.querySelector(`button.sort[data-key="${focusSort}"]`)
+      : focusId ? (groups().find((tb) => tb.dataset.id === focusId) || fresh).querySelector("button.expand") : null;
+    if (back) back.focus({ preventScroll: true });
+
+    groups().forEach((tb) => {
+      const was = before.get(tb.dataset.id), cells = tb.querySelectorAll(".sig-main td");
+      if (!was) {                                      // a new signal: a GO matters most, so it stays lit longer
+        const go = tb.dataset.decision === "GO";
+        cells.forEach((td) => Motion.flash(td, go ? "go" : "info", go ? 3200 : 1600));
+        return;
+      }
+      if (was.status !== tb.dataset.status) {
+        Motion.flash(tb.querySelector('td[data-label="Status"]'), Motion.STATUS_TONE[tb.dataset.status], 2400);
+      }
+      bars(tb).forEach((b, i) => Motion.glide(b, was.bars[i]));
+    });
+  }
+
+  const SWAP = { "live-tickers": swapTickers, "live-strip": swapStrip, "live-table": swapTable };
+
   async function refresh() {
     if (document.hidden) return;
     try {
@@ -169,14 +231,17 @@
       const r = await fetch(location.pathname + "?" + q, { credentials: "same-origin", headers: { Accept: "text/html" } });
       if (r.status === 404 && document.body.dataset.guest) { location.reload(); return; }   // key rotated
       if (r.status === 401 || r.redirected) { location.href = "/login?next=" + encodeURIComponent(location.pathname + location.search); return; }
-      if (!r.ok) return;
+      if (!r.ok) { Motion.headerFailed(); return; }
       const doc = new DOMParser().parseFromString(await r.text(), "text/html");
-      for (const id of ["live-tickers", "live-strip", "live-table"]) {
-        const fresh = doc.getElementById(id), old = document.getElementById(id);
-        if (fresh && old) old.replaceWith(fresh);
+      for (const id of BLOCKS) {
+        const fresh = doc.getElementById(id);
+        if (!fresh || fresh.outerHTML === served[id]) continue;
+        served[id] = fresh.outerHTML;
+        SWAP[id](document.adoptNode(fresh));
       }
-      applyAll();
-    } catch (e) { /* network blip: try again next time */ }
+      syncTickers();
+      Motion.header(JSON.parse(doc.getElementById("live-header").textContent));
+    } catch (e) { Motion.headerFailed(); }             // network blip: try again next time
   }
 
   applyAll();

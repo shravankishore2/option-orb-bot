@@ -20,13 +20,13 @@
             </div>
         </div>
         <div class="top-meta">
-            <div class="meta-pill status-{{ status_css }}"><span class="dot"></span>{{ status }}</div>
-            <div class="meta-card {% if heartbeat_stale %}warn{% endif %}">
+            <div class="meta-pill status-{{ status_css }}" id="hdr-status"><span class="dot"></span><span class="label">{{ status }}</span></div>
+            <div class="meta-card {% if heartbeat_stale %}warn{% endif %}" id="hdr-beat">
                 <span>BOT LAST CYCLE</span>
                 <strong>{{ heartbeat if heartbeat else "—" }}{% if heartbeat_stale %} ⚠{% endif %}</strong>
             </div>
-            <div class="meta-card"><span>AS OF</span><strong>{{ today }}</strong></div>
-            <div class="meta-card"><span>UPDATED</span><strong>{{ updated_at }}</strong></div>
+            <div class="meta-card" id="hdr-date"><span>AS OF</span><strong>{{ today }}</strong></div>
+            <div class="meta-card" id="hdr-updated"><span>UPDATED</span><strong>{{ updated_at }}</strong></div>
             {% if login_enabled and not g.get('guest') %}
             <form method="post" action="{{ url_for('logout') }}" class="logout-form">
                 <button class="logout-btn" type="submit">Log out</button>
@@ -39,8 +39,8 @@
     <div class="banner guest-banner" role="note">{{ guest_banner }}</div>
     {% endif %}
 
-    {% if heartbeat_stale %}
-    <div class="banner warn">
+    {% if heartbeat_stale or active_tab in ("live", "tracker") %}
+    <div class="banner warn" id="stale-banner" {% if not heartbeat_stale %}hidden{% endif %}>
         The market is open but the bot hasn't logged a cycle in over 12 minutes.
         Check that <code>main.py</code> is running and the Dhan token is valid.
     </div>
@@ -55,6 +55,13 @@
         <a href="{{ tab_url('performance') }}" class="{% if active_tab == 'performance' %}active{% endif %}">▥ Performance</a>
         {% if not g.get('guest') %}<a href="{{ url_for('about') }}" class="{% if active_tab == 'about' %}active{% endif %}">ⓘ About</a>{% endif %}
     </nav>
+    <script>
+      // Phones: the tab bar scrolls sideways, so start with the current tab in view.
+      (function () {
+        const bar = document.querySelector(".tabs"), on = bar.querySelector(".active");
+        if (on) bar.scrollLeft = on.offsetLeft - (bar.clientWidth - on.offsetWidth) / 2;
+      })();
+    </script>
 
 
     <!-- ============================================================ LIVE -->
@@ -105,6 +112,7 @@
         entry", best and worst are signed in the trade's favour. The stop is the one in force now, or at the
         exit for closed positions; the initial stop is shown under it. SKIP rows are paper positions the
         model did not take. Open a row for the opening range and other details.</p>
+    <script src="{{ url_for('static', filename='motion.js') }}"></script>
     <script src="{{ url_for('static', filename='live.js') }}"></script>
     {% endif %}
 
@@ -159,6 +167,7 @@
             from the 15:15 candle (or the last candle by 15:40).</p>
     </section>
     <script type="application/json" id="trk-data">{{ snapshot|tojson }}</script>
+    <script src="{{ url_for('static', filename='motion.js') }}"></script>
     <script src="{{ url_for('static', filename='tracker.js') }}"></script>
     {% endif %}
 
@@ -535,9 +544,10 @@
                 </tbody>
             </table>
         </div>
-        <p class="footnote">v1 is the pre-registered model and failed its clean test; v2 (live) changes only the
+        <p class="footnote">v1 is the pre-registered model and failed its clean test; v2{% if model.is_v2 %} (live){% endif %} changes only the
             label and was chosen after that failure, so its older numbers are post-hoc — its own clean test is
             every session from 2026-09-23 (docs/PREREGISTRATION.md).
+            {% if not model.is_v2 %}The live model is now {{ model.version }}: v2's design, retrained on data to {{ model.trained_through }}.{% endif %}
             If the confidence interval crosses zero, the period's result is not
             distinguishable from zero. "Beats random picks" draws, every day, as many trades at random from
             that day's signals as the model chose — the p-value is how often chance did as well.</p>
@@ -612,7 +622,7 @@
 
     <footer class="footer">
         <div><strong>ORBITAL</strong><span>Opening Range Breakout · B.Tech project</span></div>
-        <div>Model: {{ model.features }} inputs · trained to {{ model.trained_through }} · Local CSV powered</div>
+        <div>Model: {{ model.version }} · {{ model.features }} inputs · trained to {{ model.trained_through }} · Local CSV powered</div>
     </footer>
 </div>
 

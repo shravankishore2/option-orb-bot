@@ -143,6 +143,15 @@ def champion():
     return Model(info["version"], path, _read_json(path.with_suffix(".json")))
 
 
+def champion_meta():
+    """The live model's version, threshold, features and training date from its .json, without
+    loading the model (the dashboard asks on every refresh)."""
+    info = _read_json(CHAMPION_FILE)
+    if not info:
+        return {**_read_json(BASELINE_META), "version": BASELINE_VERSION}
+    return {**_read_json((REGISTRY / info["file"]).with_suffix(".json")), "version": info["version"]}
+
+
 def _atomic_write(path, text):
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(path.suffix + ".tmp")

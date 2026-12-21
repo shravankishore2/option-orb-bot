@@ -211,7 +211,9 @@ class OrderPathBlocked(DhanError):
 
 def _check_path(path):
     import posixpath
-    clean = posixpath.normpath("/" + path.lstrip("/"))           # defeats /charts/../orders
+    from urllib.parse import unquote
+    # unquote first: the HTTP library turns /charts/%2e%2e/orders into /orders
+    clean = posixpath.normpath("/" + unquote(path).lstrip("/"))  # defeats /charts/../orders
     if clean.startswith("/v2/"):
         clean = clean[3:]
     if not any(clean.startswith(prefix) for prefix in ALLOWED_PATH_PREFIXES):
@@ -228,6 +230,8 @@ class _MarketDataOnlySession(requests.Session):
         u = urlparse(url)
         if u.hostname and u.hostname.endswith("dhan.co") and u.hostname.startswith("api"):
             _check_path(u.path)
+        # A redirect would resend the access token to wherever it points, past the check above.
+        kwargs["allow_redirects"] = False
         return super().request(method, url, *args, **kwargs)
 
 

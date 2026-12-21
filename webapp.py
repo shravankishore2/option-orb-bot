@@ -40,6 +40,9 @@ import strategy_config as C
 import variant_status
 
 app = Flask(__name__)
+# The only bodies this app accepts are login forms. Without a cap, one signed-out POST of a
+# few hundred MB is read into memory and the VM's 200 MB limit kills the dashboard.
+app.config["MAX_CONTENT_LENGTH"] = 16 * 1024
 # Caddy terminates HTTPS and says so in X-Forwarded-Proto; trust one hop so
 # request.is_secure is true and the session cookie gets the Secure flag.
 app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
@@ -66,8 +69,9 @@ def logged_in():
 
 def safe_next(target):
     """Only same-site paths — never an open redirect."""
+    # Control characters too: browsers drop tabs and newlines, so "/<tab>/evil.com" is "//evil.com".
     return target if target and target.startswith("/") and not target.startswith("//") \
-        and "\\" not in target else url_for("live")
+        and "\\" not in target and not any(c < " " or c == "\x7f" for c in target) else url_for("live")
 
 
 @app.before_request
@@ -96,11 +100,12 @@ def security_headers(resp):
 
 def _try_password(password):
     """(ok, error message, retry_after) — QuantRadar's wording."""
-    wait = CHECKER.locked_for()
+    who = request.remote_addr or "?"
+    wait = CHECKER.locked_for(who)
     if wait > 0:
         return False, f"Too many attempts. Try again in {round(wait)} s.", wait
-    if not CHECKER.check(password):
-        wait = CHECKER.locked_for()     # this failure may have been the fifth
+    if not CHECKER.check(password, who):
+        wait = CHECKER.locked_for(who)  # this failure may have been the fifth
         if wait > 0:
             return False, f"Too many attempts. Try again in {round(wait)} s.", wait
         return False, "Wrong password.", 0
@@ -142,8 +147,12 @@ def login_form():
 def api_login():
     if CHECKER is None:
         return Response(status=204)
-    body = request.get_json(silent=True) or {}
-    ok, error, wait = _try_password(str(body.get("password", "")))
+    try:
+        body = request.get_json(silent=True)
+    except RecursionError:                       # absurdly nested JSON
+        body = None
+    password = body.get("password") if isinstance(body, dict) else None
+    ok, error, wait = _try_password(password if isinstance(password, str) else "")
     if ok:
         return _set_session(Response(status=204))
     if wait:
@@ -154,6 +163,7 @@ def api_login():
 
 @app.post("/api/logout")
 def api_logout():
+    SIGNER.revoke(request.cookies.get(auth.COOKIE))
     resp = Response(status=204)
     resp.delete_cookie(auth.COOKIE, path="/", secure=_cookie_secure(), httponly=True, samesite="Strict")
     return resp
@@ -161,6 +171,7 @@ def api_logout():
 
 @app.post("/logout")
 def logout():
+    SIGNER.revoke(request.cookies.get(auth.COOKIE))
     resp = redirect(url_for("login_page"), code=303)
     resp.delete_cookie(auth.COOKIE, path="/", secure=_cookie_secure(), httponly=True, samesite="Strict")
     return resp
@@ -186,7 +197,6 @@ if not os.path.exists(SUMMARY_FILE):          # deployed copy: data/ isn't in gi
     SUMMARY_FILE = os.path.join(BASE_DIR, "docs", "summary.json")
 WALKFORWARD_FILE = os.path.join(RESEARCH, "walkforward.csv")
 PAPER_FILE = os.path.join(RESEARCH, "paper_trades.csv")
-MODEL_META = os.path.join(BASE_DIR, "models", "orbital_model.json")
 PREREG = os.path.join(BASE_DIR, "docs", "PREREGISTRATION.md")
 FIGURES = os.path.join(BASE_DIR, "static", "figures")
 
@@ -287,17 +297,22 @@ def market_status(now):
 
 
 def bot_heartbeat(now):
-    """When the live bot last wrote a decision cycle today (None if not today)."""
-    if not os.path.exists(DECISIONS_FILE):
+    """When the live bot last finished a cycle today (None if not today). It rewrites
+    tracker.json every cycle; the decision log only grows when a signal fires, so on its
+    own it makes a quiet spell look like a dead bot."""
+    times = [os.path.getmtime(f) for f in (DECISIONS_FILE, shadow.TRACKER_FILE) if os.path.exists(f)]
+    if not times:
         return None
-    mtime = dt.datetime.fromtimestamp(os.path.getmtime(DECISIONS_FILE), IST)
-    return mtime if mtime.date() == now.date() else None
+    last = dt.datetime.fromtimestamp(max(times), IST)
+    return last if last.date() == now.date() else None
 
 
 def model_info():
-    meta = read_json(MODEL_META) or {}
+    """The model whose GO decisions are live now (the monthly champion, not always v2)."""
+    meta = registry.champion_meta()
     thr = meta.get("threshold")
-    return {"trained_through": meta.get("trained_through", "—"),
+    return {"version": meta["version"], "is_v2": meta["version"] == registry.BASELINE_VERSION,
+            "trained_through": meta.get("trained_through", "—"),
             "threshold": f"{thr:.3f}" if thr is not None else "—",
             "features": len(meta.get("features", [])) or "—"}
 
@@ -511,12 +526,17 @@ def historical_rows(f):
 
 
 # ------------------------------------------------------------------ performance
+def shown_name(row):
+    """A results row as shown: v2 is marked "(live)" only while v2 is the deciding model."""
+    return row if model_info()["is_v2"] else row.replace(" (live)", "")
+
+
 def fmt_strategy(name, s):
     def f(key, spec):
         v = s.get(key)
         return "—" if v is None or (isinstance(v, float) and v != v) else spec.format(v)
     return {
-        "name": name, "trades": f"{s.get('trades', 0):,}", "per_day": f("per_day", "{:.2f}"),
+        "name": shown_name(name), "trades": f"{s.get('trades', 0):,}", "per_day": f("per_day", "{:.2f}"),
         "win": f("win_rate", "{:.1f}%"), "mean": pct(s.get("mean"), 3), "mean_raw": s.get("mean"),
         "ci": f"[{pct(s.get('ci_low'), 3)}, {pct(s.get('ci_high'), 3)}]" if s.get("ci_low") is not None else "—",
         "pf": f("profit_factor", "{:.2f}"), "sharpe": f("sharpe", "{:.2f}"),
@@ -553,7 +573,7 @@ def performance_view(period):
 
         if days:
             equity = charts.line_chart([
-                (headline_row + " — GO trades", charts.PALETTE["model"], curve(go)),
+                (shown_name(headline_row) + " — GO trades", charts.PALETTE["model"], curve(go)),
                 ("All ORBITAL signals, scaled to the model's trade count",
                  charts.PALETTE["pool"], curve(wf, len(go) / max(len(wf), 1))),
             ])
@@ -574,7 +594,7 @@ def performance_view(period):
         "block": block,
         "strategies": [fmt_strategy(n, s) for n, s in block["strategies"].items()],
         "headline": fmt_strategy(headline_row, model) if model else None,
-        "headline_name": headline_row,
+        "headline_name": shown_name(headline_row),
         "headline_status": model.get("status", ""),
         "concentration": (f"Best month {model['best_month']} = {model['best_month_share']:.0f}% of P&L; "
                           f"without it {pct(model.get('mean_ex_best_month'), 3)} vs pool "
@@ -592,18 +612,23 @@ def performance_view(period):
 
 
 # ------------------------------------------------------------------ rendering
-def render(tab, **kw):
+def header_info():
+    """The top bar: market status, the bot's last cycle, the time of this update. Sent with
+    every live refresh too, so the bar moves with the data under it."""
     now = now_ist()
     status, status_css = market_status(now)
     beat = bot_heartbeat(now)
     stale = status_css == "open" and now.time() >= dt.time(9, 45) and (
         beat is None or (now - beat) > dt.timedelta(minutes=12))
+    return {"today": now.date().isoformat(), "updated_at": now.strftime("%H:%M:%S"),
+            "status": status, "status_css": status_css,
+            "heartbeat": beat.strftime("%H:%M") if beat else None, "heartbeat_stale": stale}
+
+
+def render(tab, **kw):
     return render_template(
-        "dashboard.html", active_tab=tab, today=now.date().isoformat(),
-        updated_at=now.strftime("%H:%M:%S"), status=status, status_css=status_css,
-        heartbeat=beat.strftime("%H:%M") if beat else None, heartbeat_stale=stale,
-        model=model_info(), time_filters=TIME_FILTERS, login_enabled=CHECKER is not None,
-        guest_banner=GUEST_BANNER, **kw)
+        "dashboard.html", active_tab=tab, **header_info(), model=model_info(),
+        time_filters=TIME_FILTERS, login_enabled=CHECKER is not None, guest_banner=GUEST_BANNER, **kw)
 
 
 @app.route("/")
@@ -632,7 +657,7 @@ def live():
               selective_note=SELECTIVE_NOTE, signals=signals, scale=range_scale(signals),
               tickers=ticker_chips(signals))
     if request.args.get("fragment") == "1":
-        return render_template("live_fragment.html", model=model_info(), **kw)
+        return render_template("live_fragment.html", model=model_info(), header=header_info(), **kw)
     return render("live", **kw)
 
 
@@ -653,6 +678,7 @@ def tracker_snapshot():
     snap.setdefault("rows", [])
     snap["today"] = now_ist().date().isoformat()
     snap["summary"] = signal_summary(snap["rows"])
+    snap["header"] = header_info()
     return snap
 
 
@@ -663,6 +689,8 @@ def api_tracker():
 
 @app.get("/api/tracker/stream")
 def api_tracker_stream():
+    if request.method == "HEAD":                 # no body is sent, so a slot would never be released
+        return Response(mimetype="text/event-stream")
     if not _streams.acquire(blocking=False):
         return jsonify(error="too many live connections"), 503, {"Retry-After": "10"}
     last = request.headers.get("Last-Event-ID")
@@ -780,6 +808,9 @@ def performance():
 @app.route("/about")
 def about():
     frozen, sha = config_frozen()
+    live_model = model_info()
+    name = (C.MODEL_VERSION if live_model["is_v2"] else
+            f"{live_model['version']} ({C.MODEL_VERSION}'s design, retrained on data to {live_model['trained_through']})")
     cfg = [
         ("Universe", "Nifty 200, point-in-time membership (survivorship-bias corrected)"),
         ("Opening range", f"{C.OR_START:%H:%M}–{C.OR_END:%H:%M}, all {C.OR_REQUIRED_CANDLES} candles required"),
@@ -790,7 +821,7 @@ def about():
         ("Exit", f"stop {C.STOP_ORB_MULT}× and trail {C.TRAIL_ORB_MULT}× the opening-range width, "
                  f"{'no fixed target' if C.TARGET_ORB_MULT is None else f'target {C.TARGET_ORB_MULT}×'}, "
                  f"flat by {C.FORCE_EXIT_TIME:%H:%M}"),
-        ("Model", f"XGBoost {C.MODEL_VERSION}, 28 inputs, predicts '{C.LABEL}' — "
+        ("Model", f"XGBoost {name}, {live_model['features']} inputs, predicts '{C.LABEL}' — "
                   f"whether the trade makes money under the exit rule below"),
         ("GO threshold", f"{C.THRESHOLD_QUANTILE:.0%} quantile of out-of-sample calibration scores"),
         ("Retraining", f"{C.RETRAIN}, walk-forward"),
@@ -828,7 +859,7 @@ class RateWindow:
                 return False, self.per - (now - q[0])
             q.append(now)
             if len(self.hits) > 5000:                        # forget idle clients
-                for k in [k for k, v in self.hits.items() if not v]:
+                for k in [k for k, v in self.hits.items() if not v or now - v[-1] >= self.per]:
                     del self.hits[k]
             return True, 0.0
 
@@ -849,7 +880,7 @@ def guest_key():
 
 
 def guest_gate():
-    who = request.remote_addr or "?"          # the real client: ProxyFix trusts Caddy's X-Forwarded-For
+    who = request.remote_addr or "?"          # the real client: waitress/ProxyFix trust Caddy's X-Forwarded-For
     ok, wait = GUEST_RATE.allow(who)
     if not ok:
         return Response("Too many requests.\n", 429, {"Retry-After": str(int(wait) + 1)}, mimetype="text/plain")
@@ -908,7 +939,7 @@ def guest_tracker_snapshot():
                      "stop_pct": _pct(r.get("trail_stop"), r.get("entry"), sign),
                      "initial_stop_pct": _pct(r.get("initial_stop", r.get("stop")), r.get("entry"), sign)})
     return {"version": snap.get("version"), "day": snap.get("day"), "as_of": snap.get("as_of"),
-            "today": snap["today"], "summary": snap["summary"], "rows": rows, "guest": True}
+            "today": snap["today"], "summary": snap["summary"], "header": snap["header"], "rows": rows, "guest": True}
 
 
 @app.get("/guest")
@@ -924,7 +955,7 @@ def guest_live():
               selective_note=SELECTIVE_NOTE, signals=signals, scale=range_scale(signals),
               tickers=ticker_chips(signals))
     if request.args.get("fragment") == "1":
-        return render_template("live_fragment.html", model=model_info(), **kw)
+        return render_template("live_fragment.html", model=model_info(), header=header_info(), **kw)
     return render("live", **kw)
 
 

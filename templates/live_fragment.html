@@ -6,6 +6,9 @@
     {%- if v is not none -%}<span class="{{ 'pos' if v >= 0 else 'neg' }}">{{ "%+.2f"|format(v) }}%</span>{%- else -%}—{%- endif -%}
 {%- endmacro -%}
 {%- set guest = g.get('guest') -%}
+{%- if not part %}
+<script type="application/json" id="live-header">{{ header|tojson }}</script>
+{%- endif %}
 {%- macro signed(raw, text) -%}
     {%- if raw is not none and raw != "" -%}<span class="{{ 'pos' if raw >= 0 else 'neg' }}">{{ text }}</span>{%- else -%}—{%- endif -%}
 {%- endmacro -%}
@@ -146,7 +149,7 @@
             </td>
         </tr>
         <tr class="sig-detail" id="{{ did }}" hidden>
-            <td colspan="8">
+            <td colspan="8"><div class="detail-clip">
                 <dl class="detail-grid">
                     {% if guest %}
                     <div><dt>Opening range width</dt><dd>{{ "%.2f"|format(s.range_pct) ~ "%" if s.range_pct is not none else "—" }}</dd></div>
@@ -167,7 +170,7 @@
                     <div><dt>Score vs GO threshold</dt><dd>{% if s.score_raw is not none %}{{ "%.3f"|format(s.score_raw) }} vs {{ "%.3f"|format(s.threshold) if s.threshold is not none else "—" }}{% else %}—{% endif %}</dd></div>
                     <div><dt>Status</dt><dd>{{ s.status_label or "—" }}{% if s.exit_time %} at {{ s.exit_time }}{% endif %}</dd></div>
                 </dl>
-            </td>
+            </div></td>
         </tr>
         </tbody>
         {% endfor %}
