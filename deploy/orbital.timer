@@ -8,6 +8,8 @@ Description=Start ORBITAL at 09:15 IST on weekdays
 [Timer]
 OnCalendar=Mon..Fri *-*-* 09:15:00 Asia/Kolkata
 Persistent=true
+# after a reboot in the middle of a session (Persistent only covers a 09:15 that was missed)
+OnBootSec=3min
 Unit=orbital.service
 
 [Install]

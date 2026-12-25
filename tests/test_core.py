@@ -31,6 +31,8 @@ import dhan_client
 import exits
 import features
 import live_engine
+import main
+import notifier
 import shadow
 import train_classifier
 import webapp
@@ -159,10 +161,31 @@ def test_04_future_prices_cannot_change_what_the_model_sees():
         assert before[name] == after[name], name                         # a blank input would fail here too
 
 
-def test_05_yesterday_means_the_last_day_before_today():
+def test_05_yesterday_means_the_last_day_before_today(monkeypatch, tmp_path):
     """Found by date, so it is right in the backtest (today is in the table) and live (it isn't)."""
     for table in (past_days(include_today=True), past_days()):
         assert backtest.prev_session(table, TODAY) == (101.0, 99.0, 100.0)
+
+    # Dhan leaves out the end date you ask for. The bot once got the day before yesterday for 11 weeks.
+    yesterday, table = TODAY - dt.timedelta(days=1), past_days(include_today=True)
+
+    def dhan(path, ask):
+        days = [d for d in table.index if ask["fromDate"] <= d.date().isoformat() < ask["toDate"]]
+        return {"timestamp": [d.timestamp() for d in days],
+                **{c.lower(): list(table.loc[days, c]) for c in table.columns}}
+    monkeypatch.setattr(dhan_client, "_post", dhan)
+    monkeypatch.setattr(dhan_client, "get_security_id", lambda symbol: 1)
+    answer = dhan_client.get_daily("X", TODAY - dt.timedelta(days=10), yesterday)
+    assert answer.index[-1].date() == yesterday
+
+    # the closes saved in the evening survive an empty answer from Dhan the next morning
+    saved = tmp_path / "closes.csv"
+    monkeypatch.setattr(dhan_client, "get_session_ohlc", lambda symbols: {"X": (100.0, 101.0, 99.0, 100.0)})
+    live_engine.take_session_snapshot(["X"], yesterday, path=saved)
+    monkeypatch.setattr(dhan_client, "get_session_ohlc", lambda symbols: {})
+    with pytest.raises(dhan_client.DhanError):
+        live_engine.take_session_snapshot(["X"], yesterday, path=saved)
+    assert live_engine.load_snapshot(saved) == {(yesterday, "X"): (100.0, 101.0, 99.0, 100.0)}
 
 
 def test_06_the_answers_are_never_given_to_the_model(monkeypatch, tmp_path):
@@ -245,10 +268,14 @@ def test_11_only_high_scores_are_sent():
     assert live_bot(score=0.5).cycle(clock(10, 20))[0]["decision"] == "GO"      # exactly at the threshold
     assert live_bot(score=0.1).cycle(clock(10, 20))[0]["decision"] == "SKIP"
     assert live_bot(score=0.9).cycle(clock(11, 30))[0]["decision"] == "STALE"
+    slow = live_bot(score=0.9)
+    slow.clock = lambda: clock(10, 35)                            # the cycle began at 10:20 but took 15 minutes
+    assert slow.cycle(clock(10, 20))[0]["decision"] == "STALE"
 
 
-def test_12_the_same_signal_is_never_sent_twice():
-    """Not on the next cycle, and not after the bot restarts in the middle of the day."""
+def test_12_the_same_signal_is_never_sent_twice_or_lost(monkeypatch, tmp_path):
+    """Not on the next cycle, and not after the bot restarts in the middle of the day. If Telegram is
+    down, the bot keeps running and the signal is still saved."""
     bot = live_bot()
     assert len(bot.cycle(clock(10, 20))) == 1
     assert bot.cycle(clock(10, 25)) == []
@@ -256,6 +283,20 @@ def test_12_the_same_signal_is_never_sent_twice():
     restarted.prepare(TODAY)
     restarted.mark_seen({(TODAY.isoformat(), "X", "BUY")})        # what it reads back from its own log
     assert restarted.cycle(clock(10, 25)) == []
+
+    def telegram_down(*args, **kwargs):
+        raise requests.exceptions.ConnectionError("no internet")
+    monkeypatch.setattr(notifier.requests, "post", telegram_down)
+    monkeypatch.setattr(notifier.time, "sleep", lambda seconds: None)
+    monkeypatch.setattr(notifier, "load_telegram_config", lambda: ("token", "chat"))
+    monkeypatch.setattr(notifier, "SENT_NOTIFICATIONS_FILE", str(tmp_path / "sent.csv"))
+    for name in ("DECISIONS_FILE", "BACKTEST_FILE", "SENT_FILE"):
+        monkeypatch.setattr(main, name, str(tmp_path / name))
+    monkeypatch.setattr(main, "load_snapshot", dict)
+    book = shadow.ShadowBook(tmp_path / "signals.csv", tmp_path / "results.csv", tmp_path / "tracker.json")
+    main.run_cycle(live_bot(), {}, False, clock(10, 20), book)
+    assert len(pd.read_csv(tmp_path / "signals.csv")) == 1
+    assert list(pd.read_csv(tmp_path / "sent.csv")["status"]) == ["FAILED"]
 
 
 def test_13_a_result_is_saved_only_after_the_trade_ends(tmp_path):

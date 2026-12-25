@@ -46,6 +46,7 @@ LOT_FILE = os.path.join(BASE_DIR, "Lot_size.csv")
 IST = dt.timezone(dt.timedelta(hours=5, minutes=30))
 
 # First decision is possible once the 09:35 candle has closed; last entry 15:10.
+PREPARE_FROM = dt.time(9, 20)       # load history (~3.5 min) before the first decision, not during it
 SESSION_START = dt.time(9, 40)
 SESSION_END = dt.time(15, 16)
 
@@ -204,10 +205,8 @@ def closing_pass(book, engine, now):
         return 0
 
 
-def run_cycle(engine, lots, dry_run, now=None, book=None):
-    now = now or now_ist()
-    day = now.date()
-
+def prepare_day(engine, day, dry_run):
+    """Load the day's history once. False if nothing could be prepared (retried next cycle)."""
     if engine.day != day:
         print(f"🗓️  Preparing {day} — loading history for {len(engine.symbols)} symbols...")
         reset_sent_notifications_if_new_day()
@@ -223,20 +222,31 @@ def run_cycle(engine, lots, dry_run, now=None, book=None):
             engine.day = None            # prepare again next cycle
             alert("⚠️ ORBITAL could not prepare any symbol today (see the log). "
                   "It will retry next cycle.", dry_run)
-            return
+            return False
         if src["candles"]:
             alert(f"⚠️ ORBITAL: {src['candles']} symbols are using an APPROXIMATE previous close "
                   f"(no daily bar, no snapshot). Run `python main.py --snapshot` outside market "
                   f"hours to avoid this.", dry_run)
+    return True
+
+
+def run_cycle(engine, lots, dry_run, now=None, book=None):
+    now = now or now_ist()
+    day = now.date()
+    if not prepare_day(engine, day, dry_run):
+        return
 
     print(f"🔁 {now.strftime('%H:%M:%S')} cycle")
     decisions = engine.cycle(now)
 
     if not decisions:
         print("   no new signals")
-    handle(decisions, lots, dry_run)
-    if book is not None:
+    if engine.fetch_errors:
+        print(f"⚠️ no prices for {len(engine.fetch_errors)} of {len(engine.prev)} symbols this cycle, "
+              f"e.g. {next(iter(engine.fetch_errors.items()))}")
+    if book is not None:                 # first: a Telegram problem must never cost the shadow log a row
         track(book, decisions, engine, now)
+    handle(decisions, lots, dry_run)
 
     if not dry_run:
         update_current_prices(day)
@@ -354,19 +364,30 @@ def main():
     else:
         book = shadow.ShadowBook()
 
+    engine.clock = now_ist
+    outage_told = None
     while True:
         now = now_ist()
-        in_session = now.weekday() < 5 and SESSION_START <= now.time() <= SESSION_END
+        weekday = now.weekday() < 5
+        in_session = weekday and SESSION_START <= now.time() <= SESSION_END
 
-        if in_session:
+        if in_session or (weekday and PREPARE_FROM <= now.time() < SESSION_START and engine.day != now.date()):
             try:
-                run_cycle(engine, lots, a.dry_run, now, book)
-                # Only a holiday if stocks WERE prepared and none printed a candle —
-                # zero prepared stocks is a data problem, not a closed exchange.
-                if (now.time() >= HOLIDAY_CHECK_AFTER and engine.prev
+                if not in_session:
+                    prepare_day(engine, now.date(), a.dry_run)
+                else:
+                    run_cycle(engine, lots, a.dry_run, now, book)
+                # Only a holiday if stocks WERE prepared, every price request WORKED and none
+                # printed a candle. Failed requests are an outage: say so once and keep trying.
+                if (in_session and now.time() >= HOLIDAY_CHECK_AFTER and engine.prev
                         and engine.symbols_with_data == 0):
-                    print("🏖️  No stock has printed a candle today — exchange holiday. Stopping.")
-                    return 0
+                    if not engine.fetch_errors:
+                        alert("🏖️ ORBITAL: no stock has a price today, so it's treating today as a holiday "
+                              "and stopping. If the market is open, restart it.", a.dry_run)
+                        return 0
+                    if outage_told != now.date():
+                        alert("⚠️ ORBITAL: every price request is failing. It will keep trying.", a.dry_run)
+                        outage_told = now.date()
             except dhan.DhanError as e:
                 if "credentials" in str(e):
                     alert("⛔ ORBITAL stopped: no usable Dhan token. On the VM the token comes "

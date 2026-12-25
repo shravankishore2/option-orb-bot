@@ -72,6 +72,24 @@ def check(day, signals_file=None, variants_file=None, expected=None):
             "checked_at": dt.datetime.now(IST).isoformat(timespec="seconds")}
 
 
+CALENDAR = "cd /home/ubuntu/newsalert && exec .venv/bin/python -m newsalert is-trading-window --until 23:59"
+
+
+def silent_day(day):
+    """The bot rewrites tracker.json every cycle, signals or not. None if it ran on `day` or the NSE
+    calendar says it's a holiday; otherwise the problem. A broken calendar counts as a problem: it is
+    what decides whether the bot starts at all (ExecCondition in orbital.service)."""
+    try:
+        if json.loads(shadow.TRACKER_FILE.read_text()).get("day") == day:
+            return None
+    except (OSError, ValueError):
+        pass
+    r = subprocess.run(["/bin/sh", "-c", CALENDAR], capture_output=True, text=True)
+    if "is not an NSE trading day" in r.stdout:
+        return None
+    return "the bot never finished a cycle today, and the NSE calendar doesn't say it's a holiday"
+
+
 def message(r):
     if r["ok"]:
         if not r["signals"]:
@@ -136,6 +154,10 @@ def main():
              "problems": ["the bot was still running 30 minutes after the check started; not checked"]}
     else:
         r = check(day)
+        silent = silent_day(day) if a.date is None else None
+        if silent:
+            r["problems"].append(silent)
+            r["ok"] = False
     record(r)
     text = message(r)
     print(text)

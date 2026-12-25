@@ -324,8 +324,8 @@ def _post(path, payload, retries=5):
             time.sleep(min(2.0 * (attempt + 1), 8.0))
             continue
 
-        if response.status_code == 429:
-            last_error = "rate limited (DH-904)"
+        if response.status_code == 429 or response.status_code >= 500:
+            last_error = "rate limited (DH-904)" if response.status_code == 429 else f"HTTP {response.status_code}"
             time.sleep(1.0 * (attempt + 1))
             continue
 
@@ -641,14 +641,15 @@ def get_daily(symbol, from_date=None, to_date=None, days=30):
             "expiryCode": 0,
             "oi": False,
             "fromDate": from_date.isoformat(),
-            "toDate": to_date.isoformat(),
+            "toDate": (to_date + dt.timedelta(days=1)).isoformat(),      # Dhan's daily end date is non-inclusive
         })
     except DhanError as e:
         if not _no_data(e):
             raise
         return pd.DataFrame(columns=OHLCV_COLUMNS)
 
-    return _to_frame(payload)
+    frame = _to_frame(payload)
+    return frame if frame.empty else frame[frame.index.date <= to_date]
 
 
 def get_prev_session(symbol, before=None, lookback_days=15):

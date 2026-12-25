@@ -1,6 +1,7 @@
 # Old bugs
 
 Every bug found in ORBITAL so far, in plain words. All of them are fixed unless it says otherwise.
+The newest (59–65) were found on 25 Dec 2026 by checking the code against the server's own logs.
 
 **The five worth telling someone about:**
 
@@ -70,6 +71,7 @@ they are about: when to trade, the model's inputs, exits, what the live bot send
 | 13 | The Nifty 200 list was 329 days old | Watched 13 removed stocks, missed 12 new ones | Fresh list, and a warning when it gets old | old: `live_universe_is_dealiased_and_warns_when_stale` |
 | 14 | LTIM was renamed LTM | One stock was silently never checked | A list of renamed stocks | same as 13 |
 | 24 | Practice runs wrote to the real log | Could stop a later real alert | Practice runs have their own log | — |
+| 61 | A signal's age was counted from the start of the check, not from when it was sent; and the morning's loading only began at 09:40 | A slow check could send an old signal as new, and the first alerts came about 4 minutes late | Uses the real time; loading starts at 09:20 | core 11 |
 
 ## D. Surprises from Dhan (the price service)
 
@@ -84,9 +86,12 @@ they are about: when to trade, the model's inputs, exits, what the live bot send
 | 27 | Two programs logging in to one account cancel each other's login | Either could stop working | ORBITAL only reads the shared login file and waits for a new one | old: `401_waits_for_a_new_token_and_retries_once` |
 | 28 | The 5-requests-a-second limit is shared by both programs | Refused requests | Slower rate, and quiet around each new minute | — |
 | 36 | An expired login comes back as "bad request" (HTTP 400, DH-906) | The bot wouldn't wait for a new login or raise an alert | Treated as an expired login | old: `token_rejection_in_any_form_waits_for_the_refresher` |
-| 40 | At 15:40, about half the closing prices were still yesterday's | Wrong inputs on 1 and 6 Oct | Taken again at 08:50, plus a warning | old: `a_snapshot_with_stale_closes_warns_and_a_later_one_replaces_it` |
+| 40 | At 15:40, about half the closing prices were still yesterday's | Wrong inputs on 1 and 6 Oct | Taken again at 08:50, plus a warning (this caused 60) | old: `a_snapshot_with_stale_closes_warns_and_a_later_one_replaces_it` |
 | 44 | Since 3 Aug 2026, F&O stocks have no candles after 15:15 (NSE's closing auction) | Most last exits use the 15:10 candle, not 15:15 | **Not changed**, only written down: `docs/EXIT_CANDLE.md` | core 09 for the rule itself |
 | 58 | Research marked "offline" could still ask Dhan for NIFTY prices if the saved file was missing or too short | Could use up the shared request limit, or crash without a login | It stops with an error instead | — |
+| 59 | Dhan leaves out the end date when you ask for daily prices. We asked "up to yesterday" and got the day before | Bug 19 was really this: yesterday's official close was never there, except after a day off | Ask for one extra day, then trim | core 05 |
+| 60 | At 08:50 Dhan sent no usable prices, and the bot replaced the closes saved the evening before with nothing | With 59, about 95% of stocks had a slightly wrong "yesterday's close" on most days from 8 Oct to 24 Dec 2026. Replayed with the right ones, 15 of 60 GO alerts shouldn't have been sent and 11 were missed | An empty answer never replaces saved prices, and a saved close that isn't final is ignored | core 05 |
+| 62 | If every price request failed at 09:50, it looked like a holiday (like 22, in a second place) | The bot would have stopped for the day without saying so. It never happened live | Failures are counted; it warns and keeps trying | — |
 
 ## E. Tracking and comparing models
 
@@ -120,6 +125,10 @@ they are about: when to trade, the model's inputs, exits, what the live bot send
 | 47 | "Bot hasn't logged a cycle" showed when the bot was fine | A false alarm on every day checked | Watches the file that changes every cycle | old: `a_quiet_spell_is_not_reported_as_a_dead_bot` |
 | 48 | The 30-second refresh kicked you out of the search box, and the times at the top never changed | Hard to use | Only what changed is replaced | old: `refreshes_carry_the_top_bar` |
 | 49 | The website kept describing v2 after a newer model took over | Wrong threshold shown (0.644, not 0.648) | Reads the model that is really deciding | old: `the_site_describes_the_deciding_model_not_always_v2` |
+
+| 63 | If Telegram couldn't be reached, the bot crashed before saving the signal | The alert and its data would have been lost. It never happened live | The data is saved first, and a failed message is retried and then logged | core 12 |
+| 64 | A trading day when the bot never ran was reported as fine, and a server restart in the middle of a day left it off | Nobody would have been told | The 15:55 check warns, and the bot starts again after a restart | — |
+| 65 | Opening the scorecard loaded a whole model and re-read every log, each time | One visit took 16 seconds and all the website's memory | Worked out once and kept until the data changes; the bot goes first when the server is busy | — |
 
 ## G. Security
 

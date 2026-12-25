@@ -27,6 +27,8 @@ ExecStart=/home/ubuntu/orbital/.venv/bin/waitress-serve --listen=127.0.0.1:5050 
 Restart=always
 RestartSec=5
 MemoryMax=200M
+# the signal bot runs at 5: the website gives way to it, not the other way round
+Nice=10
 NoNewPrivileges=yes
 PrivateTmp=yes
 SyslogIdentifier=orbital-web

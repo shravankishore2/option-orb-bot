@@ -1,5 +1,6 @@
 import os
 import configparser
+import time
 import requests
 import pandas as pd
 from datetime import datetime as _datetime, timedelta, timezone
@@ -190,7 +191,7 @@ def log_sent_notification(
 
     df = df[SENT_COLUMNS]
 
-    df = pd.concat([df, pd.DataFrame([row])], ignore_index=True)
+    df = pd.DataFrame([row]) if df.empty else pd.concat([df, pd.DataFrame([row])], ignore_index=True)
     df.to_csv(SENT_NOTIFICATIONS_FILE, index=False)
 
 
@@ -254,23 +255,21 @@ def send_telegram_message(message):
         "text": message,
     }
 
-    try:
-        response = requests.post(url, data=payload, timeout=15)
-    except requests.exceptions.RequestException:
+    error = ""
+    for wait in (0, 2, 5, 15):
+        time.sleep(wait)
         try:
             response = requests.post(url, data=payload, timeout=15)
         except requests.exceptions.RequestException as e:
-            # The error text contains the URL, and the URL contains the bot token; callers
-            # print it to the logs. `from None` keeps the original out of tracebacks too.
-            raise requests.exceptions.ConnectionError(
-                str(e).replace(bot_token, "<token>")) from None
-
-    if response.status_code != 200:
-        print("❌ Telegram API error:")
-        print(response.text)
-        return False
-
-    return True
+            error = str(e).replace(bot_token, "<token>")     # the URL in the error contains the token
+            continue
+        if response.status_code == 200:
+            return True
+        error = response.text
+        if response.status_code != 429 and response.status_code < 500:
+            break                                            # a bad request won't get better
+    print(f"❌ Telegram message not sent: {error}")
+    return False
 
 
 def send_signal_notification(

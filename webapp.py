@@ -759,7 +759,23 @@ def skip_report(df, signals):
     return out
 
 
+_scorecards, _scorecard_lock = {}, threading.Lock()
+
+
 def scorecard_view(by):
+    """Worked out again only when a file behind it changes, and by one request at a time: it reads
+    the whole signal log, and the guest link to it is public."""
+    files = (shadow.SIGNALS_FILE, shadow.OUTCOMES_FILE, shadow.LIVE_DIR / "shadow_variants.csv",
+             shadow.LIVE_DIR / "drift.json", variant_status.status_file(), integrity.status_file(),
+             registry.CHAMPION_FILE, registry.COMPARISONS)
+    stamp = tuple((str(f), os.path.getmtime(f) if os.path.exists(f) else 0) for f in files)
+    with _scorecard_lock:
+        if _scorecards.get(by, (None,))[0] != stamp:
+            _scorecards[by] = (stamp, _scorecard_view(by))
+        return _scorecards[by][1]
+
+
+def _scorecard_view(by):
     df = shadow.labelled_rows()
     signals = shadow._read(shadow.SIGNALS_FILE)
     open_n = 0
@@ -767,12 +783,9 @@ def scorecard_view(by):
         labelled = set(df["signal_id"]) if not df.empty else set()
         open_n = int((~signals["signal_id"].isin(labelled)).sum())
     card = shadow.scorecard(df, by=by)
-    try:
-        champ = registry.champion()
-        versions = {"champion": champ.version, "champion_thr": champ.threshold,
-                    "champion_trained": champ.trained_through}
-    except Exception as e:                       # a broken registry must not hide the scorecard
-        versions = {"champion": f"error: {e}", "champion_thr": None, "champion_trained": None}
+    champ = registry.champion_meta()             # the .json only: loading the model needs ~80 MB
+    versions = {"champion": champ["version"], "champion_thr": champ.get("threshold"),
+                "champion_trained": champ.get("trained_through")}
     versions["baseline"] = registry.BASELINE_VERSION
     scored_by = (df["model_version"].value_counts().to_dict() if not df.empty else {})
     return {"by": by, "card": card, "open": open_n, "labelled": len(df), "versions": versions,

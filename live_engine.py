@@ -18,6 +18,7 @@ paper test that replays past sessions cycle by cycle through this exact code.
 
 import datetime as dt
 import json
+import os
 import pickle
 from pathlib import Path
 
@@ -42,6 +43,11 @@ CANDLE = dt.timedelta(minutes=C.CANDLE_MINUTES)
 # A signal older than this when first seen is logged but never sent: acting on
 # a breakout from half an hour ago is not the trade that was backtested.
 MAX_SIGNAL_AGE = dt.timedelta(minutes=10)
+
+# This many stocks failing one after another is an outage, not bad stocks: give up on the rest
+# until the next cycle. Each failure has already been retried for ~20 s or more, so trying all 200
+# would take over an hour.
+OUTAGE_AFTER = 5
 
 HISTORY_DAYS = 45       # intraday look-back for the opening-range volume norm
 DAILY_DAYS = 40         # daily look-back for ATR(14) and the previous session
@@ -72,13 +78,16 @@ def take_session_snapshot(symbols, session_date, path=SNAPSHOT_FILE):
     earlier snapshot of that session. Taken at 15:40 by the session run and again before
     the next open (main.py --resnapshot, 08:50), when the close is final."""
     q = dhan.get_session_ohlc(symbols)
+    if not q:                                     # an empty answer must never replace stored closes
+        raise dhan.DhanError(f"the quote feed returned no OHLC for {session_date}; kept what was stored")
     rows = pd.DataFrame([{"session_date": session_date.isoformat(), "symbol": s,
                           "open": o, "high": h, "low": l, "close": c}
                          for s, (o, h, l, c) in q.items()])
     old = pd.read_csv(path, dtype={"session_date": str}) if Path(path).exists() else pd.DataFrame()
     if not old.empty:
         keep_from = (session_date - dt.timedelta(days=10)).isoformat()
-        old = old[(old["session_date"] != session_date.isoformat()) & (old["session_date"] >= keep_from)]
+        replaced = (old["session_date"] == session_date.isoformat()) & old["symbol"].isin(q)
+        old = old[~replaced & (old["session_date"] >= keep_from)]
     try:                                          # a check only: never stops the snapshot
         if not old.empty and not rows.empty:
             prior = old[old["session_date"] < session_date.isoformat()]
@@ -90,7 +99,9 @@ def take_session_snapshot(symbols, session_date, path=SNAPSHOT_FILE):
                           f"the quote close isn't final yet; the pre-open re-snapshot replaces it")
     except Exception as e:                        # noqa: BLE001
         print(f"⚠️ stale-close check skipped: {type(e).__name__}: {e}")
-    pd.concat([old, rows], ignore_index=True).to_csv(path, index=False)
+    tmp = Path(path).with_suffix(".tmp")
+    pd.concat([old, rows], ignore_index=True).to_csv(tmp, index=False)
+    os.replace(tmp, path)
     return len(rows)
 
 
@@ -134,6 +145,9 @@ def with_latest_session(daily, past, day, snapshot):
         return daily, "daily"
 
     g = past[past.index.date == latest]
+    # A stored close equal to the session before it is Dhan's not-yet-final close (OLD_BUGS 40): don't use it.
+    if snapshot and not daily.empty and abs(snapshot[3] - float(daily["Close"].iloc[-1])) < 0.011:
+        snapshot = None
     if snapshot:
         o, h, l, c = snapshot
         source = "snapshot"
@@ -279,6 +293,8 @@ class LiveEngine:
         self.day = None
         self.seen = set()
         self.symbols_with_data = None
+        self.fetch_errors = {}            # symbol -> error, this cycle's failed price requests
+        self.clock = None                 # live: the real time once prices are in; replays keep `now`
 
     # -- once per session
     def prepare(self, day, snapshot=None):
@@ -332,14 +348,20 @@ class LiveEngine:
         if day != self.day:
             self.prepare(day)
 
-        today = {}
+        today, self.fetch_errors, in_a_row = {}, {}, 0
         for sym in self.prev:
+            if in_a_row >= OUTAGE_AFTER:
+                today[sym], self.fetch_errors[sym] = None, "not tried: outage"
+                continue
             try:
                 today[sym] = self.source.today(sym, day, now)
+                in_a_row = 0
             except dhan.DhanError as e:
                 if "credentials" in str(e):
                     raise
                 today[sym] = None
+                self.fetch_errors[sym] = str(e)[:160]
+                in_a_row += 1
 
         # How many symbols have printed a candle today — 0 well after the open
         # means an exchange holiday (main.py stops for the day).
@@ -385,13 +407,14 @@ class LiveEngine:
         feature_rows = frame.to_dict("records")
         variant_scores = self._variant_scores(frame, base_scores, scores)
 
+        decided = self.clock() if self.clock else now      # a slow cycle must not make an old signal look new
         decisions = []
         for i, (sig, sc, bsc, fv) in enumerate(zip(meta, scores, base_scores, feature_rows)):
             self.seen.add((sig["date"], sig["symbol"], sig["direction"]))
 
             entry_at = dt.datetime.combine(day, dt.datetime.strptime(sig["time"], "%H:%M:%S").time(),
                                            tzinfo=now.tzinfo)
-            age = now - entry_at
+            age = decided - entry_at
 
             if age > MAX_SIGNAL_AGE:
                 decision = "STALE"
@@ -412,7 +435,7 @@ class LiveEngine:
                 "stop": lv["stop"],
                 "trail_distance": lv["trail_distance"],
                 "force_exit": lv["force_exit"],
-                "decided_at": now.strftime("%H:%M:%S"),
+                "decided_at": decided.strftime("%H:%M:%S"),
                 "target": lv["target"],
                 "model_version": self.version,
                 "baseline_version": self.baseline.version if self.baseline is not None else "",
